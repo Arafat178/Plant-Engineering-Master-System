@@ -11,9 +11,9 @@
   // LocalStorage Keys
   const STORAGE = {
     THEME: 'eng_sys_theme',
-    CACHE_MC: 'eng_cache_machines_v1',
-    CACHE_INST: 'eng_cache_instruments_v1',
-    CACHE_RDS: 'eng_cache_rds_v1',
+    CACHE_MC: 'eng_cache_machines_v2',
+    CACHE_INST: 'eng_cache_instruments_v2',
+    CACHE_RDS: 'eng_cache_rds_v2',
     FAV_MC: 'mm_favorites',
     FAV_INST: 'mm_inst_favorites',
     FAV_RDS: 'rds_sys_favorites_v1',
@@ -42,10 +42,9 @@
     favRds: new Set(JSON.parse(localStorage.getItem(STORAGE.FAV_RDS) || '[]')),
     noteMc: JSON.parse(localStorage.getItem(STORAGE.NOTE_MC) || '{}'),
     noteInst: JSON.parse(localStorage.getItem(STORAGE.NOTE_INST) || '{}'),
-    // Cross-Link Maps
-    mcByCoreId: {},
+    // Strict ID Cross-Link Maps
     mcByExactId: {},
-    instByMachineKey: {},
+    instByMachineId: {},
     roomsByAhuId: {},
     // Active Modal Context
     modalCtx: null
@@ -91,10 +90,6 @@
     return Number(n).toLocaleString('en-US', { maximumFractionDigits: dec });
   }
 
-  function normalizeText(str) {
-    return String(str || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-  }
-
   function showToast(msg) {
     const t = $('toast');
     t.textContent = msg;
@@ -106,22 +101,27 @@
   function getMcKey(m) { return m.id || `SL-${m.sl}-${m.name}`; }
   function getInstKey(i) { return i.id || `INST-${i.sl}-${i.description}`; }
 
-  function extractCoreId(id) {
-    if (!id) return '';
-    const p = id.trim().toUpperCase().split('-').filter(Boolean);
-    if (p.length >= 4) return `${p[1]}-${p[2]}-${p[3]}`;
-    if (p.length === 3) return `${p[0]}-${p[1]}-${p[2]}`;
-    return '';
-  }
-
+  // Parse Instrument ID (Supports 6-part "1-ENG-ACR-001-PG-01" & 5-part "ENG-ACR-001-PG-01")
   function parseInstId(raw) {
     const clean = String(raw || '').trim().toUpperCase();
     const p = clean.split('-').filter(Boolean);
+    const hasFloorPrefix = p.length >= 6 && /^\d+$/.test(p[0]);
+
+    if (hasFloorPrefix) {
+      return {
+        deptCode: p[1] || '',
+        mcCode: p[2] || '',
+        mcSeq: p[3] || '',
+        derivedParentId: `${p[0]}-${p[1]}-${p[2]}-${p[3]}`,
+        instCode: p[4] || '',
+        instSeq: p[5] || ''
+      };
+    }
     return {
       deptCode: p[0] || '',
       mcCode: p[1] || '',
       mcSeq: p[2] || '',
-      parentCoreId: p.length >= 3 ? `${p[0]}-${p[1]}-${p[2]}` : '',
+      derivedParentId: p.length >= 3 ? `${p[0]}-${p[1]}-${p[2]}` : '',
       instCode: p[3] || '',
       instSeq: p[4] || ''
     };
@@ -233,67 +233,42 @@
     if (forceRefresh) showToast('Excel files reloaded!');
   }
 
-  // --- Smart Cross-Link: Machines <-> Instruments <-> RDS Rooms ---
+  // --- Strict ID-Only Cross-Linking ---
+  // Rule: Instrument ID must start with "<Machine_ID>-" (e.g., "1-ENG-ACR-001-PG-01" -> "1-ENG-ACR-001")
   function rebuildCrossLinks() {
-    state.mcByCoreId = {};
     state.mcByExactId = {};
-    state.instByMachineKey = {};
+    state.instByMachineId = {};
     state.roomsByAhuId = {};
 
-    // Index machines by Exact ID, Core ID, and Normalized Name
-    const machinesByNormName = {};
+    const validMachinesWithId = [];
+
     state.machines.forEach(m => {
-      const mKey = getMcKey(m);
-      state.instByMachineKey[mKey] = [];
-      if (m.id) state.mcByExactId[m.id.toUpperCase()] = m;
-      const core = extractCoreId(m.id);
-      if (core) state.mcByCoreId[core] = m;
-
-      const normName = normalizeText(m.name);
-      if (normName) {
-        if (!machinesByNormName[normName]) machinesByNormName[normName] = [];
-        machinesByNormName[normName].push(m);
+      const exactId = m.id.trim().toUpperCase();
+      if (exactId) {
+        state.mcByExactId[exactId] = m;
+        state.instByMachineId[exactId] = [];
+        validMachinesWithId.push({ exactId, prefix: `${exactId}-`, machine: m });
       }
     });
 
-    // Link each instrument to its Parent Machine (1st by ID, 2nd by Parent M/C Name)
+    // Sort longest ID first to prevent partial prefix overlap
+    validMachinesWithId.sort((a, b) => b.exactId.length - a.exactId.length);
+
     state.instruments.forEach(inst => {
-      let matchedMc = null;
+      inst.linkedMachine = null;
+      const instIdUpper = inst.id.trim().toUpperCase();
+      if (!instIdUpper) return;
 
-      // Priority 1: Match by Core ID (e.g. ENG-ACR-001)
-      if (inst.parentCoreId && state.mcByCoreId[inst.parentCoreId]) {
-        matchedMc = state.mcByCoreId[inst.parentCoreId];
-      }
-
-      // Priority 2: Match by Parent M/C text if ID is missing or unmatched
-      if (!matchedMc && inst.parentMc) {
-        const parentRaw = inst.parentMc.trim();
-        // Check if Parent M/C itself contains a Machine ID
-        const exactByParent = state.mcByExactId[parentRaw.toUpperCase()] || state.mcByCoreId[extractCoreId(parentRaw)];
-        if (exactByParent) {
-          matchedMc = exactByParent;
-        } else {
-          const normParent = normalizeText(parentRaw);
-          const candidates = machinesByNormName[normParent] || [];
-          if (candidates.length === 1) {
-            matchedMc = candidates[0];
-          } else if (candidates.length > 1) {
-            // If multiple machines share the exact same name, disambiguate using Location
-            const normInstLoc = normalizeText(inst.location);
-            matchedMc = candidates.find(c => normInstLoc && normalizeText(c.location).includes(normInstLoc)) || candidates[0];
-          }
-        }
-      }
-
-      inst.linkedMachine = matchedMc;
-      if (matchedMc) {
-        state.instByMachineKey[getMcKey(matchedMc)].push(inst);
+      const match = validMachinesWithId.find(entry => instIdUpper.startsWith(entry.prefix));
+      if (match) {
+        inst.linkedMachine = match.machine;
+        state.instByMachineId[match.exactId].push(inst);
       }
     });
 
-    // Link RDS Rooms by AHU ID
+    // Link RDS Rooms by exact AHU ID
     state.rooms.forEach(r => {
-      const ahuKey = r.ahuId.toUpperCase();
+      const ahuKey = r.ahuId.trim().toUpperCase();
       if (ahuKey) {
         if (!state.roomsByAhuId[ahuKey]) state.roomsByAhuId[ahuKey] = [];
         state.roomsByAhuId[ahuKey].push(r);
@@ -358,7 +333,7 @@
       $('resultCount').textContent = `${state.filteredMc.length} / ${state.machines.length}`;
     } else if (v === 'instruments') {
       $('headerTitle').textContent = 'Instrument List';
-      $('headerSubtitle').textContent = 'Sensors, Gauges & Machine Links';
+      $('headerSubtitle').textContent = 'ID-Linked Sensors & Gauges';
       $('resultCount').textContent = `${state.filteredInst.length} / ${state.instruments.length}`;
     } else if (v === 'rooms') {
       $('headerTitle').textContent = 'OSD Room Data Sheet';
@@ -409,8 +384,9 @@
       const key = getMcKey(m);
       const isFav = state.favMc.has(key);
       const isCmp = state.compareMcList.some(x => getMcKey(x) === key);
-      const instCnt = (state.instByMachineKey[key] || []).length;
-      const roomCnt = m.id && state.roomsByAhuId[m.id.toUpperCase()] ? state.roomsByAhuId[m.id.toUpperCase()].length : 0;
+      const exactId = m.id.trim().toUpperCase();
+      const instCnt = exactId && state.instByMachineId[exactId] ? state.instByMachineId[exactId].length : 0;
+      const roomCnt = exactId && state.roomsByAhuId[exactId] ? state.roomsByAhuId[exactId].length : 0;
       const note = state.noteMc[key];
 
       return `
@@ -499,7 +475,7 @@
             <span><strong>Parent:</strong> ${esc(i.parentMc || '—')}</span>
             <span><strong>Loc:</strong> ${esc(i.location || '—')}</span>
           </div>
-          ${i.linkedMachine ? `<div class="pill-tag">🔗 ${esc(i.linkedMachine.id || i.linkedMachine.name)} (${esc(i.linkedMachine.name)})</div>` : ''}
+          ${i.linkedMachine ? `<div class="pill-tag">🔗 ${esc(i.linkedMachine.id)} (${esc(i.linkedMachine.name)})</div>` : ''}
           ${note ? `<div class="pill-tag note">📝 ${esc(note)}</div>` : ''}
         </article>`;
     }).join('');
@@ -663,6 +639,7 @@
   // --- 5. Modals (Machine, Instrument, RDS Room) ---
   function openMachineModal(m) {
     const key = getMcKey(m);
+    const exactId = m.id.trim().toUpperCase();
     state.modalCtx = { type: 'mc', item: m, key };
 
     $('modalBadge').textContent = m.department;
@@ -685,8 +662,8 @@
       <div class="spec-row"><span class="spec-label">${k}</span><span class="spec-value">${esc(v || '—')}</span></div>
     `).join('');
 
-    // Equipped / Installed Instruments Section (Always shown clearly)
-    const linkedInst = state.instByMachineKey[key] || [];
+    // Equipped / Installed Instruments (Matched strictly by prefix "<Machine_ID>-")
+    const linkedInst = exactId ? (state.instByMachineId[exactId] || []) : [];
     html += `<div class="linked-box">
       <h4>🎛️ Equipped / Installed Instruments (${linkedInst.length})</h4>`;
 
@@ -698,7 +675,7 @@
             <div style="min-width:0;">
               <div style="font-weight:700;font-size:0.86rem;">${esc(inst.description || 'Unnamed Instrument')}</div>
               <div class="card-meta" style="margin-top:2px;">
-                <span class="mono-id ${inst.id ? '' : 'warn'}" style="font-size:0.7rem;padding:1px 5px;">${esc(inst.id || 'Pending ID')}</span>
+                <span class="mono-id" style="font-size:0.7rem;padding:1px 5px;">${esc(inst.id)}</span>
                 <span>• ${esc(rangeText)}</span>
                 ${inst.location ? `<span>• ${esc(inst.location)}</span>` : ''}
               </div>
@@ -707,12 +684,14 @@
           </div>`;
       }).join('');
     } else {
-      html += `<p class="panel-desc" style="margin-bottom:0;">No instruments mapped to this machine in MASTER INSTRUMENT LIST.xlsx.</p>`;
+      html += `<p class="panel-desc" style="margin-bottom:0;">
+        ${exactId ? `No instruments found starting with <strong>${esc(exactId)}-</strong>` : 'This machine has no ID No. assigned yet.'}
+      </p>`;
     }
     html += `</div>`;
 
     // Linked RDS Rooms (If this machine is an AHU)
-    const linkedRooms = m.id ? (state.roomsByAhuId[m.id.toUpperCase()] || []) : [];
+    const linkedRooms = exactId ? (state.roomsByAhuId[exactId] || []) : [];
     if (linkedRooms.length) {
       html += `<div class="linked-box"><h4>🏢 Served Cleanrooms / RDS (${linkedRooms.length} Rooms)</h4>` +
         linkedRooms.map((rm, i) => `
@@ -760,9 +739,9 @@
 
     if (inst.linkedMachine) {
       const lm = inst.linkedMachine;
-      html += `<div class="linked-box"><h4>⚙️ Linked Parent Machine</h4>
+      html += `<div class="linked-box"><h4>⚙️ Linked Parent Machine (Matched by ID)</h4>
         <div class="linked-row" id="jumpParentMc">
-          <div><strong>${esc(lm.name)}</strong><div class="card-meta">${esc(lm.id || 'No ID')} • ${esc(lm.location)}</div></div>
+          <div><strong>${esc(lm.name)}</strong><div class="card-meta">${esc(lm.id)} • ${esc(lm.location)}</div></div>
           <span style="font-weight:700;color:var(--accent);">→</span>
         </div></div>`;
     }
@@ -815,7 +794,7 @@
       </div>`;
 
     // Cross-link to AHU Machine & Machines inside this room
-    const ahuMachine = r.ahuId ? state.mcByExactId[r.ahuId.toUpperCase()] : null;
+    const ahuMachine = r.ahuId ? state.mcByExactId[r.ahuId.trim().toUpperCase()] : null;
     const roomNumClean = r.roomNo.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
     const machinesInRoom = roomNumClean
       ? state.machines.filter(m => m.location.replace(/[^a-zA-Z0-9]/g, '').toLowerCase().includes(roomNumClean))
@@ -893,9 +872,10 @@
     if (!ctx) return '';
     const x = ctx.item;
     if (ctx.type === 'mc') {
-      const insts = state.instByMachineKey[ctx.key] || [];
+      const exactId = x.id.trim().toUpperCase();
+      const insts = exactId ? (state.instByMachineId[exactId] || []) : [];
       const instSummary = insts.length
-        ? `\nInstalled Instruments (${insts.length}): ` + insts.map(i => `${i.description} [${i.id || 'No ID'}]`).join(', ')
+        ? `\nInstalled Instruments (${insts.length}): ` + insts.map(i => `${i.description} [${i.id}]`).join(', ')
         : '';
       return `Machine: ${x.name}\nID: ${x.id || 'N/A'}\nDept: ${x.department}\nBrand/Model: ${x.brand} / ${x.model}\nLocation: ${x.location}${instSummary}`;
     }
@@ -973,7 +953,7 @@
         <div class="kpi-grid">
           <div class="kpi-card"><div class="kpi-val">${assigned}</div><div class="kpi-lbl">ID Assigned</div></div>
           <div class="kpi-card"><div class="kpi-val" style="color:var(--warning)">${state.instruments.length - assigned}</div><div class="kpi-lbl">Pending ID</div></div>
-          <div class="kpi-card"><div class="kpi-val" style="color:var(--success)">${linked}</div><div class="kpi-lbl">Linked to Machine</div></div>
+          <div class="kpi-card"><div class="kpi-val" style="color:var(--success)">${linked}</div><div class="kpi-lbl">Linked by ID</div></div>
           <div class="kpi-card"><div class="kpi-val">${state.instruments.length - linked}</div><div class="kpi-lbl">Unlinked</div></div>
         </div>
         <div class="panel-card">
@@ -985,6 +965,7 @@
         ['Machines Missing ID', state.machines.filter(m => !m.id).length],
         ['Machines Missing Location', state.machines.filter(m => !m.location).length],
         ['Instruments Pending ID', state.instruments.filter(i => !i.id).length],
+        ['Instruments with ID but No Matching Machine', state.instruments.filter(i => i.id && !i.linkedMachine).length],
         ['RDS Rooms Missing Room No.', state.rooms.filter(r => !r.roomNo).length],
         ['RDS Rooms Missing RH (%)', state.rooms.filter(r => !r.rh).length]
       ];

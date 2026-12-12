@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0" />
+  <meta name="theme-color" content="#0f172a" id="metaThemeColor" />
+  <title>Plant Engineering Master System</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="stylesheet" href="./style.css" />
+  <link rel="icon" href="./icon.jpeg" type="image/png" />
+  <link rel="apple-touch-icon" href="./icon.jpeg" />
+  <!-- Browser-based Excel Parser -->
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+</head>
+<body>
+
+  <!-- Top Sticky Header -->
+  <header class="app-header no-print">
+    <div class="header-top">
+      <div class="brand-wrap">
+      <!-- টেক্সটের বদলে আইকন ইমেজ -->
+      <img src="./icon.jpeg" alt="Logo" style="width: 36px; height: 36px; border-radius: 9px; object-fit: cover;" />
+      <div>
+        <h1 id="headerTitle">Machine Master</h1>
+        <p class="subtitle" id="headerSubtitle">Loading 3 Excel Databases...</p>
+      </div>
+      </div>
+      <div class="header-actions">
+        <span class="count-badge" id="resultCount">0 / 0</span>
+        <button id="btnReloadExcel" class="icon-btn" title="Refresh Excel Data" aria-label="Refresh">↻</button>
+        <button id="themeToggle" class="icon-btn" title="Toggle Dark/Light Theme" aria-label="Theme">🌙</button>
+      </div>
+    </div>
+
+    <!-- Controls: 1. Machines -->
+    <div id="ctrl-machines" class="ctrl-panel">
+      <div class="search-box">
+        <input type="text" id="mcSearch" placeholder="Search Machine Name, ID, Model, Brand, Location..." autocomplete="off" />
+        <button id="mcClear" class="clear-btn hidden">&times;</button>
+      </div>
+      <div class="chip-wrap" id="mcDeptChips"></div>
+      <div class="filter-grid">
+        <select id="mcLocFilter"><option value="ALL">All Locations</option></select>
+        <button id="mcExportCsv" class="action-sm-btn">CSV</button>
+        <button id="mcReset" class="action-sm-btn">Reset</button>
+      </div>
+    </div>
+
+    <!-- Controls: 2. Instruments -->
+    <div id="ctrl-instruments" class="ctrl-panel hidden">
+      <div class="search-box">
+        <input type="text" id="instSearch" placeholder="Search Instrument ID, Description, Parent M/C, Range..." autocomplete="off" />
+        <button id="instClear" class="clear-btn hidden">&times;</button>
+      </div>
+      <div class="chip-wrap" id="instDeptChips"></div>
+      <div class="filter-grid">
+        <select id="instParentFilter"><option value="ALL">All Parent M/C</option></select>
+        <select id="instCodeFilter"><option value="ALL">All Codes</option></select>
+        <button id="instReset" class="action-sm-btn">Reset</button>
+      </div>
+    </div>
+
+    <!-- Controls: 3. RDS Rooms -->
+    <div id="ctrl-rooms" class="ctrl-panel hidden">
+      <div class="search-box">
+        <input type="text" id="rdsSearch" placeholder="Search Room No., Room Name, AHU ID, Class..." autocomplete="off" />
+        <button id="rdsClear" class="clear-btn hidden">&times;</button>
+      </div>
+      <div class="chip-wrap" id="rdsLevelChips">
+        <button class="chip active" data-level="ALL">All Levels</button>
+        <button class="chip" data-level="Level 1">L1</button>
+        <button class="chip" data-level="Level 2">L2</button>
+        <button class="chip" data-level="Level 3">L3</button>
+        <button class="chip" data-level="Level 4">L4</button>
+      </div>
+      <div class="chip-wrap" id="rdsClassChips">
+        <button class="chip active" data-rclass="ALL">All Class</button>
+        <button class="chip" data-rclass="B">Class B</button>
+        <button class="chip" data-rclass="C">Class C</button>
+        <button class="chip" data-rclass="D">Class D</button>
+        <button class="chip" data-rclass="E">Class E</button>
+        <button class="chip" data-rclass="CNC">CNC</button>
+        <button class="chip warn-chip" id="rdsMissingChip">⚠ Missing (<span id="rdsMissingCount">0</span>)</button>
+      </div>
+      <div class="filter-grid">
+        <select id="rdsAhuFilter"><option value="ALL">All AHUs</option></select>
+        <select id="rdsSort">
+          <option value="default">Excel Order</option>
+          <option value="roomNo">Room No (A-Z)</option>
+          <option value="supplyDesc">Supply CMH ↓</option>
+          <option value="areaDesc">Area m² ↓</option>
+          <option value="acphDesc">ACPH ↓</option>
+        </select>
+        <button id="rdsReset" class="action-sm-btn">Reset</button>
+      </div>
+    </div>
+
+    <!-- Controls: 4. AHU Map -->
+    <div id="ctrl-ahu" class="ctrl-panel hidden">
+      <div class="search-box" style="margin-bottom:0;">
+        <input type="text" id="ahuSearch" placeholder="Search AHU ID (e.g., 1-ENG-AHU-036) or AHU No..." autocomplete="off" />
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content Area -->
+  <main class="container">
+    <!-- TAB 1: MACHINES -->
+    <section id="view-machines" class="view-section active">
+      <div id="mcStatus" class="status-msg">Loading MACHINE MASTER REGISTER EXCEL.xlsx...</div>
+      <div id="mcList" class="card-grid"></div>
+    </section>
+
+    <!-- TAB 2: INSTRUMENTS -->
+    <section id="view-instruments" class="view-section">
+      <div id="instStatus" class="status-msg">Loading MASTER INSTRUMENT LIST.xlsx...</div>
+      <div id="instList" class="card-grid"></div>
+    </section>
+
+    <!-- TAB 3: RDS ROOMS -->
+    <section id="view-rooms" class="view-section">
+      <div id="rdsStatus" class="status-msg">Loading RDS_for_App.xlsx...</div>
+      <div id="rdsList" class="card-grid"></div>
+    </section>
+
+    <!-- TAB 4: AHU EXPLORER -->
+    <section id="view-ahu" class="view-section">
+      <div id="ahuDetailCard" class="panel-card hidden"></div>
+      <h3 class="section-heading">All AHU Units (Tap to inspect mapped rooms & CMH)</h3>
+      <div id="ahuList" class="card-grid"></div>
+    </section>
+
+    <!-- TAB 5: ANALYTICS & COMPARE -->
+    <section id="view-analytics" class="view-section">
+      <div class="chip-wrap" id="anaSubTabs" style="margin-bottom: 12px;">
+        <button class="chip active" data-panel="overview">Plant Overview</button>
+        <button class="chip" data-panel="rds-ana">RDS & HVAC</button>
+        <button class="chip" data-panel="inst-ana">Instruments</button>
+        <button class="chip" data-panel="audit">Data Audit</button>
+        <button class="chip" data-panel="compare-rooms">Compare Rooms</button>
+        <button class="chip" data-panel="compare-mc">Compare Machines</button>
+      </div>
+      <div id="anaContent"></div>
+    </section>
+  </main>
+
+  <!-- Floating Machine Compare Bar -->
+  <div id="mcCompareBar" class="compare-bar hidden">
+    <span id="mcCompareCount">0 selected</span>
+    <div style="display:flex;gap:8px;">
+      <button id="btnOpenMcCompare" class="mini-primary-btn">Compare</button>
+      <button id="btnClearMcCompare" class="mini-ghost-btn">Clear</button>
+    </div>
+  </div>
+
+  <!-- Bottom 5-Tab Navigation -->
+  <nav class="bottom-nav no-print">
+    <button class="nav-btn active" data-view="machines">
+      <span class="nav-icon">⚙️</span>
+      <span>Machines</span>
+    </button>
+    <button class="nav-btn" data-view="instruments">
+      <span class="nav-icon">🎛️</span>
+      <span>Instruments</span>
+    </button>
+    <button class="nav-btn" data-view="rooms">
+      <span class="nav-icon">🏢</span>
+      <span>RDS</span>
+    </button>
+    <button class="nav-btn" data-view="ahu">
+      <span class="nav-icon">❄️</span>
+      <span>AHU Map</span>
+    </button>
+    <button class="nav-btn" data-view="analytics">
+      <span class="nav-icon">📊</span>
+      <span>Analytics</span>
+    </button>
+  </nav>
+
+  <!-- Universal Detail Modal -->
+  <div id="detailModal" class="modal-overlay hidden" aria-hidden="true">
+    <div class="modal-sheet">
+      <div class="modal-header no-print">
+        <div>
+          <span id="modalBadge" class="badge">Category</span>
+          <h2 id="modalTitle">Title</h2>
+          <p id="modalSub" class="modal-sub">ID / Subtitle</p>
+        </div>
+        <div class="modal-top-btns">
+          <button id="modalPinBtn" class="circle-btn" title="Pin/Favorite">☆</button>
+          <button id="modalCloseBtn" class="circle-btn">&times;</button>
+        </div>
+      </div>
+
+      <div id="modalBody" class="modal-body printable-area"></div>
+
+      <!-- Device Local Note (For Machines & Instruments) -->
+      <div id="modalNoteBox" class="note-section no-print hidden">
+        <label for="modalNoteInput">Field Inspection / Calibration Note (Saved locally):</label>
+        <div class="note-row">
+          <input type="text" id="modalNoteInput" placeholder="Write field note..." />
+          <button id="modalSaveNoteBtn" class="mini-primary-btn">Save</button>
+        </div>
+      </div>
+
+      <div class="modal-footer no-print">
+        <button id="modalCopyBtn" class="secondary-btn">Copy Info</button>
+        <button id="modalShareBtn" class="primary-btn wa-btn">Share / WhatsApp</button>
+        <button id="modalPrintBtn" class="secondary-btn hidden">Print PDF</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden">Done!</div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
